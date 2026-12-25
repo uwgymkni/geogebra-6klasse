@@ -405,7 +405,7 @@ table.vt{border-collapse:collapse;width:100%;font:500 15px/1.4 var(--ff-ui);marg
 .wbappwrap{position:relative;min-width:0;background:#fff;overflow:hidden}
 .wbapp{min-height:300px}
 .ggreal{display:block}
-.wbload{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:#555;font:500 15px var(--ff-ui)}
+.wbload{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:#555;font:500 15px var(--ff-ui)}.wbfrage{max-width:430px;padding:20px;text-align:center;color:#222;line-height:1.45}.wbfrage p{margin:0 0 14px;color:#222}.wbfrage div{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}.wbfrage .btn{min-height:44px}.wbfrage .btn.ghost{color:#222;border-color:#888;background:#fff}.wbfrage a{display:inline-flex;align-items:center;min-height:44px;color:#1B4F91}
 .spin{width:18px;height:18px;border:2.5px solid #ddd;border-top-color:var(--gg);border-radius:50%;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .wbhint{position:absolute;left:12px;bottom:12px;display:none;align-items:center;gap:8px;background:#fff;border:1.5px solid var(--gg);border-radius:10px;padding:7px 10px;font:500 16px/1.2 var(--ff-ui);color:#222;box-shadow:0 10px 26px -10px rgba(0,0,0,.35);z-index:4;max-width:calc(100% - 24px)}
@@ -1841,10 +1841,19 @@ const hexRGB = hx => { const v = parseInt(hx.slice(1), 16); return [(v >> 16) & 
 const GGB = (() => {
   let state = 'idle'; const waiters = [];
   const force = /[?&#]nachbau\b/.test(location.search + location.hash) || location.protocol === 'file:';
+  /* GeoGebra erst nach Zustimmung laden (Datenschutz). frage: Kasten, in dem gefragt wird */
+  const erlaubt = () => { try { return localStorage.getItem('om-ggb-ok') === '1'; } catch (e) { return false; } };
+  function fragen(kasten) {
+    if (force || state !== 'idle' || erlaubt()) return;
+    const alt = [...kasten.childNodes], ja = btn('GeoGebra laden', () => { try { localStorage.setItem('om-ggb-ok', '1'); } catch (e) { } state = 'idle'; load(true); }, 'primary'), nein = btn('Nachbau verwenden', () => { state = 'loading'; done('fail'); }, 'ghost');
+    kasten.replaceChildren(h('div', { class: 'wbfrage' }, h('p', {}, 'Diese Übung läuft im echten GeoGebra. Beim Laden erfährt geogebra.org deine IP-Adresse. Der Nachbau kann dieselben Befehle und lädt nichts.'), h('div', {}, ja, nein), h('a', { href: 'https://uwgymkni.github.io/impressum/#datenschutz', target: '_blank', rel: 'noopener' }, 'Datenschutz')));
+    const weg = () => { kasten.replaceChildren(...alt); document.removeEventListener('ggbmode', weg); }; document.addEventListener('ggbmode', weg);
+  }
   function done(st) { if (state !== 'loading') return; state = st; waiters.splice(0).forEach(w => w(st)); document.dispatchEvent(new CustomEvent('ggbmode')); }
-  function load() {
+  function load(ja) {
     if (state === 'ok' || state === 'fail') return Promise.resolve(state);
     const p = new Promise(r => waiters.push(r));
+    if (!force && !ja && !erlaubt()) return p;
     if (state === 'idle') {
       state = 'loading';
       if (force) { setTimeout(() => done('fail'), 0); return p; }
@@ -1856,7 +1865,7 @@ const GGB = (() => {
     }
     return p;
   }
-  return { load, get state() { return state; }, get forced() { return force; } };
+  return { load, fragen, erlaubt, get state() { return state; }, get forced() { return force; } };
 })();
 
 /* ---------- CAS-Text des Originals lesbar machen ---------- */
@@ -2225,7 +2234,7 @@ function modeBadge() {
   const set = () => {
     const st = GGB.state;
     b.className = 'mbadge ' + (st === 'ok' ? 'real' : st === 'fail' ? 'sim' : 'wait');
-    b.innerHTML = st === 'ok' ? '<i></i>Echtes GeoGebra' : st === 'fail' ? '<i></i>Nachbau' : '<i></i>GeoGebra wird geladen …';
+    b.innerHTML = st === 'ok' ? '<i></i>Echtes GeoGebra' : st === 'fail' ? '<i></i>Nachbau' : GGB.state === 'idle' ? '<i></i>Noch nicht geladen' : '<i></i>GeoGebra wird geladen …';
     b.title = st === 'ok' ? 'Hier läuft das echte GeoGebra Classic 6 von geogebra.org.' : st === 'fail' ? 'GeoGebra konnte nicht geladen werden (offline, gesperrt oder Vorschau). Es läuft ein genauer Nachbau mit denselben Befehlen.' : '';
   };
   document.addEventListener('ggbmode', set); set(); return b;
@@ -2276,7 +2285,7 @@ function workbench(root, scenes, o = {}) {
   async function ensureApp() {
     if (app) return app;
     loading.style.display = '';
-    const st = await GGB.load();
+    GGB.fragen(loading); const st = await GGB.load();
     host.innerHTML = '';
     app = st === 'ok' ? new RealApp(host, { h: o.h || 540 }) : new SimApp(host, { h: o.h || 540 });
     try { await app.ready; } catch (e) { app = new SimApp(host, { h: o.h || 540 }); }
@@ -3253,7 +3262,7 @@ function makeCard(e, openTry, o2 = {}) {
     const upd = () => {
       act.innerHTML = '';
       if (GGB.state === 'ok') act.append(btn('Im echten GeoGebra ausprobieren', () => openTry(e), 'primary'));
-      else act.append(h('a', { class: 'btn ghost', href: 'https://www.geogebra.org/classic', target: '_blank', rel: 'noopener' }, 'GeoGebra Classic öffnen ↗'), h('span', { class: 'muted' }, GGB.state === 'fail' ? 'Hier läuft kein echtes GeoGebra. Befehle kopieren und dort einfügen.' : 'GeoGebra wird geladen …'));
+      else act.append(h('a', { class: 'btn ghost', href: 'https://www.geogebra.org/classic', target: '_blank', rel: 'noopener' }, 'GeoGebra Classic öffnen ↗'), h('span', { class: 'muted' }, GGB.state === 'fail' ? 'Hier läuft kein echtes GeoGebra. Befehle kopieren und dort einfügen.' : GGB.state === 'idle' ? '' : 'GeoGebra wird geladen …'));
     };
     document.addEventListener('ggbmode', upd); upd(); body.append(act);
   }
@@ -3613,7 +3622,7 @@ page({
   const tb = document.querySelector('.theme-t button');
   tb.onclick = () => { const r = document.documentElement, dark = r.dataset.theme ? r.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; r.dataset.theme = dark ? 'light' : 'dark'; try { localStorage.setItem('om-theme', r.dataset.theme); } catch (_) { } };
   try { const t = localStorage.getItem('om-theme'); if (t) document.documentElement.dataset.theme = t; } catch (_) { }
-  GGB.load();
-  go();
+  if (GGB.erlaubt()) GGB.load(); go();
 })();
-</script></body></html>
+</script><script src="https://uwgymkni.github.io/recht.js" defer></script>
+</body></html>
